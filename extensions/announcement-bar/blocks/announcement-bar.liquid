@@ -1,0 +1,551 @@
+{% assign cfg = app.metafields.catalog_risk_scan.settings.value %}
+{% assign shield_block_enabled = block.settings.enable_storefront_shield %}
+{% assign inspector_block_enabled = block.settings.enable_editor_inspector %}
+{% assign notice_position = block.settings.notice_position | default: 'top' %}
+
+{% if cfg != blank %}
+  {% assign shield_enabled = cfg.storefrontShieldEnabled %}
+  {% assign show_notice = cfg.showComplianceNotice %}
+  {% assign notice_text = cfg.complianceNoticeText %}
+  {% assign notice_scope = cfg.noticeScope | default: 'flagged_only' %}
+  {% assign notice_bg = cfg.noticeBgColor | default: '#fef3c7' %}
+  {% assign notice_color = cfg.noticeTextColor | default: '#78350f' %}
+  {% assign show_inspector = cfg.showThemeEditorInspector %}
+  {% assign is_quarantined = false %}
+
+  {% if template.name == 'product' and product != blank and cfg.quarantinedHandles != blank %}
+    {% for q_handle in cfg.quarantinedHandles %}
+      {% if q_handle == product.handle %}
+        {% assign is_quarantined = true %}
+        {% break %}
+      {% endif %}
+    {% endfor %}
+  {% endif %}
+
+  {% if shield_enabled == true or show_notice == true or request.design_mode %}
+    <script type="application/json" id="crs-shield-config">
+      {{ cfg | json | replace: '</', '<\/' }}
+    </script>
+  {% endif %}
+
+  {% if shield_block_enabled and show_notice == true and notice_text != blank %}
+    <div
+      id="crs-compliance-notice"
+      data-crs-ignore="true"
+      data-position="{{ notice_position | escape }}"
+      data-scope="{{ notice_scope | escape }}"
+      data-is-product="{% if template.name == 'product' %}true{% else %}false{% endif %}"
+      data-is-quarantined="{% if is_quarantined %}true{% else %}false{% endif %}"
+      role="status"
+      aria-live="polite"
+      style="
+        display: none;
+        width: 100%;
+        background-color: {{ notice_bg | escape }};
+        color: {{ notice_color | escape }};
+        border-bottom: 1px solid rgba(0, 0, 0, 0.08);
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+        font-size: 13px;
+        line-height: 1.45;
+        box-sizing: border-box;
+        z-index: 9990;
+        position: relative;
+      "
+    >
+      <div
+        style="
+          max-width: 1280px;
+          margin: 0 auto;
+          padding: 9px 40px 9px 16px;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          gap: 8px;
+          text-align: center;
+          position: relative;
+        "
+      >
+        <span style="font-weight: 600; flex-shrink: 0;">&#9888;</span>
+        <span>{{ notice_text | escape }}</span>
+        <button
+          type="button"
+          id="crs-notice-close"
+          aria-label="Dismiss compliance notice"
+          style="
+            position: absolute;
+            right: 12px;
+            top: 50%;
+            transform: translateY(-50%);
+            background: transparent;
+            border: none;
+            color: {{ notice_color | escape }};
+            opacity: 0.75;
+            font-size: 18px;
+            line-height: 1;
+            cursor: pointer;
+            padding: 4px 8px;
+          "
+        >
+          &times;
+        </button>
+      </div>
+    </div>
+  {% endif %}
+
+  {% if request.design_mode and inspector_block_enabled and show_inspector != false %}
+    <div
+      id="crs-inspector-root"
+      data-crs-ignore="true"
+      style="
+        position: fixed;
+        right: 16px;
+        bottom: 16px;
+        z-index: 99999;
+        max-width: 340px;
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+        font-size: 12px;
+        color: #111827;
+      "
+    >
+      <button
+        type="button"
+        id="crs-inspector-toggle"
+        style="
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          background: #111827;
+          color: #ffffff;
+          border: 1px solid rgba(255,255,255,0.16);
+          border-radius: 999px;
+          padding: 8px 14px;
+          font-size: 12px;
+          font-weight: 600;
+          cursor: pointer;
+          box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+          margin-left: auto;
+        "
+      >
+        <span id="crs-inspector-dot" style="width: 8px; height: 8px; border-radius: 50%; background: #10b981; display: inline-block;"></span>
+        <span id="crs-inspector-summary">CatalogRiskScan: Scanning...</span>
+      </button>
+      <div
+        id="crs-inspector-panel"
+        style="
+          display: none;
+          margin-top: 8px;
+          background: #ffffff;
+          border: 1px solid #e5e7eb;
+          border-radius: 10px;
+          padding: 12px;
+          box-shadow: 0 12px 32px rgba(0, 0, 0, 0.16);
+          max-height: 280px;
+          overflow-y: auto;
+        "
+      >
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+          <strong style="font-size: 13px;">CatalogRiskScan Inspector</strong>
+          <span id="crs-inspector-mode" style="font-size: 11px; padding: 2px 8px; border-radius: 999px; background: #f3f4f6; color: #374151;"></span>
+        </div>
+        <div id="crs-inspector-list" style="display: flex; flex-direction: column; gap: 6px;"></div>
+      </div>
+    </div>
+  {% endif %}
+
+  {% if shield_enabled == true or show_notice == true or request.design_mode %}
+    <script>
+      (function() {
+        if (window.__crsShieldLoaded) return;
+        window.__crsShieldLoaded = true;
+
+        var configEl = document.getElementById('crs-shield-config');
+        if (!configEl) return;
+
+        var cfg;
+        try {
+          cfg = JSON.parse(configEl.textContent || '{}');
+        } catch (e) {
+          return;
+        }
+
+        var blockEnabled = {{ shield_block_enabled | json }};
+        var shieldEnabled = Boolean(blockEnabled && cfg.storefrontShieldEnabled);
+        var cleanMode = cfg.storefrontCleanMode || 'replace';
+        var rules = Array.isArray(cfg.activeStorefrontRules) ? cfg.activeStorefrontRules : [];
+        var allowlist = Array.isArray(cfg.allowlist) ? cfg.allowlist.map(function(w) { return String(w || '').trim().toLowerCase(); }).filter(Boolean) : [];
+
+        function escapeRegex(str) {
+          return String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        }
+
+        function buildRuleMatcher(rule) {
+          var term = String(rule && rule.t ? rule.t : '').trim();
+          if (!term) return null;
+          var escaped = escapeRegex(term);
+          var asciiBound = /^[a-zA-Z0-9]/.test(term) && /[a-zA-Z0-9]$/.test(term);
+          var mode = rule.m || (asciiBound ? 'word' : 'substring');
+          var pattern;
+          if (mode === 'word' && asciiBound) {
+            pattern = new RegExp('(^|[^a-zA-Z0-9])(' + escaped + ')(?=[^a-zA-Z0-9]|$)', 'gi');
+          } else {
+            pattern = new RegExp('()(' + escaped + ')', 'gi');
+          }
+          return {
+            term: term,
+            replacement: typeof rule.r === 'string' ? rule.r : '',
+            category: rule.c || 'custom',
+            severity: rule.s || 'MEDIUM',
+            regex: pattern
+          };
+        }
+
+        var compiledRules = rules.map(buildRuleMatcher).filter(Boolean);
+
+        function getAllowSpans(text) {
+          if (!allowlist.length || !text) return [];
+          var lower = text.toLowerCase();
+          var spans = [];
+          for (var i = 0; i < allowlist.length; i++) {
+            var phrase = allowlist[i];
+            var idx = lower.indexOf(phrase);
+            while (idx !== -1) {
+              spans.push([idx, idx + phrase.length]);
+              idx = lower.indexOf(phrase, idx + phrase.length);
+            }
+          }
+          return spans;
+        }
+
+        function overlapsAllow(start, end, spans) {
+          for (var i = 0; i < spans.length; i++) {
+            if (start < spans[i][1] && end > spans[i][0]) return true;
+          }
+          return false;
+        }
+
+        function scanAndCleanText(text, applyClean) {
+          if (!text || !compiledRules.length) {
+            return { text: text, hits: [] };
+          }
+          var spans = getAllowSpans(text);
+          var hits = [];
+          var replacements = [];
+
+          for (var i = 0; i < compiledRules.length; i++) {
+            var rule = compiledRules[i];
+            rule.regex.lastIndex = 0;
+            var match;
+            while ((match = rule.regex.exec(text)) !== null) {
+              var prefix = match[1] || '';
+              var matched = match[2] || '';
+              if (!matched) {
+                if (match.index === rule.regex.lastIndex) rule.regex.lastIndex++;
+                continue;
+              }
+              var start = match.index + prefix.length;
+              var end = start + matched.length;
+              if (!overlapsAllow(start, end, spans)) {
+                hits.push({
+                  term: rule.term,
+                  matched: matched,
+                  category: rule.category,
+                  severity: rule.severity
+                });
+                if (applyClean) {
+                  var rep = '';
+                  if (cleanMode === 'redact') {
+                    rep = '[redacted]';
+                  } else if (rule.replacement) {
+                    var firstChar = matched.charAt(0);
+                    if (firstChar && firstChar === firstChar.toUpperCase() && firstChar !== firstChar.toLowerCase()) {
+                      rep = rule.replacement.charAt(0).toUpperCase() + rule.replacement.slice(1);
+                    } else {
+                      rep = rule.replacement;
+                    }
+                  }
+                  replacements.push({ start: start, end: end, rep: rep });
+                }
+              }
+            }
+          }
+
+          if (!applyClean || !replacements.length) {
+            return { text: text, hits: hits };
+          }
+
+          replacements.sort(function(a, b) { return a.start - b.start; });
+          var out = '';
+          var cursor = 0;
+          for (var j = 0; j < replacements.length; j++) {
+            var item = replacements[j];
+            if (item.start < cursor) continue;
+            out += text.slice(cursor, item.start) + item.rep;
+            cursor = item.end;
+          }
+          out += text.slice(cursor);
+          out = out.replace(/ {2,}/g, ' ').replace(/ +([,.;:!?])/g, '$1');
+
+          return { text: out, hits: hits };
+        }
+
+        var SKIP_TAGS = {
+          SCRIPT: true,
+          STYLE: true,
+          NOSCRIPT: true,
+          TEXTAREA: true,
+          INPUT: true,
+          SELECT: true,
+          OPTION: true,
+          CODE: true,
+          PRE: true,
+          SVG: true
+        };
+
+        function shouldSkipElement(el) {
+          if (!el || el.nodeType !== 1) return false;
+          if (SKIP_TAGS[el.tagName]) return true;
+          if (el.closest && el.closest('[data-crs-ignore="true"], #crs-inspector-root, #crs-compliance-notice')) return true;
+          return false;
+        }
+
+        var detectedHits = [];
+        var applySanitize = Boolean(shieldEnabled && cleanMode !== 'monitor');
+
+        function processRoot(root) {
+          if (!root || !document.createTreeWalker) return;
+          var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null);
+          var node;
+          while ((node = walker.nextNode()) !== null) {
+            var parent = node.parentElement;
+            if (!parent || shouldSkipElement(parent)) continue;
+            var val = node.nodeValue;
+            if (!val || !val.trim()) continue;
+            var res = scanAndCleanText(val, applySanitize);
+            if (res.hits.length) {
+              for (var k = 0; k < res.hits.length; k++) {
+                detectedHits.push(res.hits[k]);
+              }
+              if (applySanitize && res.text !== val) {
+                node.nodeValue = res.text;
+              }
+            }
+          }
+        }
+
+        function updateNoticeVisibility() {
+          var notice = document.getElementById('crs-compliance-notice');
+          if (!notice) return;
+          var scope = notice.dataset.scope || 'flagged_only';
+          var isProduct = notice.dataset.isProduct === 'true';
+          var isQuarantined = notice.dataset.isQuarantined === 'true';
+          var pos = notice.dataset.position || 'top';
+
+          var shouldShow = false;
+          if (scope === 'all_products') {
+            shouldShow = isProduct || Boolean(cfg.showNoticeSitewide);
+          } else {
+            shouldShow = isQuarantined || (isProduct && detectedHits.length > 0);
+          }
+
+          if (!shouldShow) return;
+
+          try {
+            if (window.sessionStorage.getItem('crs_notice_dismissed') === '1') {
+              return;
+            }
+          } catch (e) {}
+
+          if (pos === 'top' && document.body && notice.parentNode !== document.body) {
+            document.body.insertBefore(notice, document.body.firstChild);
+          }
+          notice.style.display = 'block';
+
+          var closeBtn = document.getElementById('crs-notice-close');
+          if (closeBtn && !closeBtn.dataset.bound) {
+            closeBtn.dataset.bound = 'true';
+            closeBtn.addEventListener('click', function() {
+              notice.style.display = 'none';
+              try {
+                window.sessionStorage.setItem('crs_notice_dismissed', '1');
+              } catch (e) {}
+            });
+          }
+        }
+
+        function renderInspector() {
+          var root = document.getElementById('crs-inspector-root');
+          if (!root) return;
+          var summary = document.getElementById('crs-inspector-summary');
+          var dot = document.getElementById('crs-inspector-dot');
+          var modeBadge = document.getElementById('crs-inspector-mode');
+          var list = document.getElementById('crs-inspector-list');
+          var toggle = document.getElementById('crs-inspector-toggle');
+          var panel = document.getElementById('crs-inspector-panel');
+
+          var uniqueMap = {};
+          for (var i = 0; i < detectedHits.length; i++) {
+            var h = detectedHits[i];
+            var key = h.term.toLowerCase();
+            if (!uniqueMap[key]) {
+              uniqueMap[key] = { term: h.term, category: h.category, severity: h.severity, count: 1 };
+            } else {
+              uniqueMap[key].count++;
+            }
+          }
+          var items = Object.keys(uniqueMap).map(function(k) { return uniqueMap[k]; });
+
+          if (summary) {
+            summary.textContent = items.length
+              ? 'CatalogRiskScan: ' + items.length + ' risk term(s) on page'
+              : 'CatalogRiskScan: Page clean (0 risks)';
+          }
+          if (dot) {
+            dot.style.background = items.length ? '#f59e0b' : '#10b981';
+          }
+          if (modeBadge) {
+            if (!shieldEnabled) modeBadge.textContent = 'Shield Off';
+            else if (cleanMode === 'monitor') modeBadge.textContent = 'Monitor Only';
+            else if (cleanMode === 'redact') modeBadge.textContent = 'Auto-Redact ON';
+            else modeBadge.textContent = 'Auto-Replace ON';
+          }
+          if (list) {
+            list.innerHTML = '';
+            if (!items.length) {
+              var empty = document.createElement('div');
+              empty.style.color = '#065f46';
+              empty.style.background = '#ecfdf5';
+              empty.style.padding = '8px';
+              empty.style.borderRadius = '6px';
+              empty.textContent = 'No prohibited or trademarked keywords found in rendered page text.';
+              list.appendChild(empty);
+            } else {
+              for (var j = 0; j < items.length; j++) {
+                var it = items[j];
+                var row = document.createElement('div');
+                row.style.display = 'flex';
+                row.style.justifyContent = 'space-between';
+                row.style.alignItems = 'center';
+                row.style.padding = '6px 8px';
+                row.style.borderRadius = '6px';
+                row.style.background = '#fef2f2';
+                row.style.border = '1px solid #fecaca';
+
+                var left = document.createElement('span');
+                left.style.fontWeight = '600';
+                left.style.color = '#991b1b';
+                left.textContent = it.term + ' (' + it.count + 'x)';
+
+                var right = document.createElement('span');
+                right.style.fontSize = '11px';
+                right.style.color = '#7f1d1d';
+                right.textContent = it.category + ' · ' + it.severity;
+
+                row.appendChild(left);
+                row.appendChild(right);
+                list.appendChild(row);
+              }
+            }
+          }
+          if (toggle && panel && !toggle.dataset.bound) {
+            toggle.dataset.bound = 'true';
+            toggle.addEventListener('click', function() {
+              panel.style.display = panel.style.display === 'none' ? 'block' : 'none';
+            });
+          }
+        }
+
+        var observerTimer = null;
+        function initShield() {
+          if (!document.body) return;
+          processRoot(document.body);
+          updateNoticeVisibility();
+          renderInspector();
+
+          if (applySanitize && typeof MutationObserver !== 'undefined') {
+            var pendingNodes = [];
+            var observer = new MutationObserver(function(mutations) {
+              for (var m = 0; m < mutations.length; m++) {
+                var added = mutations[m].addedNodes;
+                for (var a = 0; a < added.length; a++) {
+                  var target = added[a];
+                  if (target.nodeType === 1 && !shouldSkipElement(target)) {
+                    pendingNodes.push(target);
+                  }
+                }
+              }
+              if (pendingNodes.length && !observerTimer) {
+                observerTimer = window.setTimeout(function() {
+                  var batch = pendingNodes.splice(0, pendingNodes.length);
+                  observerTimer = null;
+                  for (var b = 0; b < batch.length; b++) {
+                    processRoot(batch[b]);
+                  }
+                  renderInspector();
+                }, 80);
+              }
+            });
+            observer.observe(document.body, { childList: true, subtree: true });
+          }
+        }
+
+        if (document.readyState === 'loading') {
+          document.addEventListener('DOMContentLoaded', initShield);
+        } else {
+          initShield();
+        }
+      })();
+    </script>
+  {% endif %}
+{% elsif request.design_mode and inspector_block_enabled %}
+  <div
+    id="crs-inspector-root"
+    data-crs-ignore="true"
+    style="
+      position: fixed;
+      right: 16px;
+      bottom: 16px;
+      z-index: 99999;
+      background: #111827;
+      color: #ffffff;
+      border-radius: 999px;
+      padding: 8px 14px;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+      font-size: 12px;
+      font-weight: 600;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+    "
+  >
+    CatalogRiskScan Shield Ready — Click &ldquo;Save &amp; Sync Rules&rdquo; in App Admin to activate
+  </div>
+{% endif %}
+
+{% schema %}
+{
+  "name": "CatalogRiskScan Shield",
+  "target": "body",
+  "settings": [
+    {
+      "type": "checkbox",
+      "id": "enable_storefront_shield",
+      "label": "Enable runtime compliance shield",
+      "default": true
+    },
+    {
+      "type": "checkbox",
+      "id": "enable_editor_inspector",
+      "label": "Show live risk inspector in Theme Editor",
+      "default": true
+    },
+    {
+      "type": "select",
+      "id": "notice_position",
+      "label": "Compliance disclaimer placement",
+      "options": [
+        { "value": "top", "label": "Top of page" },
+        { "value": "bottom", "label": "Inline / Bottom" }
+      ],
+      "default": "top"
+    }
+  ]
+}
+{% endschema %}
