@@ -703,9 +703,16 @@ export const loader = async ({ request }) => {
     );
 
     const json = await response.json();
+    if (Array.isArray(json?.errors) && json.errors.length > 0) {
+      loadError = json.errors[0].message || "GraphQL error while loading catalog.";
+    }
     const rawMeta = json?.data?.currentAppInstallation?.metafield?.value;
     if (rawMeta) {
-      config = mergeConfig(JSON.parse(rawMeta));
+      try {
+        config = mergeConfig(JSON.parse(rawMeta));
+      } catch {
+        config = { ...DEFAULT_CONFIG };
+      }
     }
     shopName = json?.data?.shop?.name || session.shop;
     products = json?.data?.products?.nodes || [];
@@ -736,6 +743,9 @@ async function persistAppConfig(admin, configObj) {
     }
   `);
   const installData = await installRes.json();
+  if (Array.isArray(installData?.errors) && installData.errors.length > 0) {
+    throw new Error(installData.errors[0].message);
+  }
   const ownerId = installData?.data?.currentAppInstallation?.id;
   if (!ownerId) {
     throw new Error("Unable to resolve currentAppInstallation ID.");
@@ -778,6 +788,9 @@ async function persistAppConfig(admin, configObj) {
   );
 
   const mutationData = await mutationRes.json();
+  if (Array.isArray(mutationData?.errors) && mutationData.errors.length > 0) {
+    throw new Error(mutationData.errors[0].message);
+  }
   const errors = mutationData?.data?.metafieldsSet?.userErrors || [];
   if (errors.length > 0) {
     throw new Error(errors[0].message);
@@ -858,6 +871,13 @@ export const action = async ({ request }) => {
         );
 
         const data = await res.json();
+        if (Array.isArray(data?.errors) && data.errors.length > 0) {
+          return {
+            ok: false,
+            intent,
+            error: data.errors[0].message || "Failed to query products from Shopify.",
+          };
+        }
         const conn = data?.data?.products;
         const nodes = conn?.nodes || [];
         collected.push(...nodes);
@@ -903,6 +923,9 @@ export const action = async ({ request }) => {
         variables: { product: productInput },
       });
       const json = await res.json();
+      if (Array.isArray(json?.errors) && json.errors.length > 0) {
+        return { ok: false, intent, error: json.errors[0].message };
+      }
       const userErrors = json?.data?.productUpdate?.userErrors || [];
       if (userErrors.length > 0) {
         return { ok: false, intent, error: userErrors[0].message };
@@ -939,11 +962,15 @@ export const action = async ({ request }) => {
             variables: { product: productInput },
           });
           const json = await res.json();
-          const userErrors = json?.data?.productUpdate?.userErrors || [];
-          if (userErrors.length > 0) {
-            failedItems.push({ id: item.id, title: item.title, message: userErrors[0].message });
-          } else if (json?.data?.productUpdate?.product) {
-            updatedProducts.push(json.data.productUpdate.product);
+          if (Array.isArray(json?.errors) && json.errors.length > 0) {
+            failedItems.push({ id: item.id, title: item.title, message: json.errors[0].message });
+          } else {
+            const userErrors = json?.data?.productUpdate?.userErrors || [];
+            if (userErrors.length > 0) {
+              failedItems.push({ id: item.id, title: item.title, message: userErrors[0].message });
+            } else if (json?.data?.productUpdate?.product) {
+              updatedProducts.push(json.data.productUpdate.product);
+            }
           }
         } catch (err) {
           failedItems.push({ id: item.id, title: item.title, message: err?.message || "Update error" });
@@ -980,11 +1007,15 @@ export const action = async ({ request }) => {
             },
           });
           const json = await res.json();
-          const userErrors = json?.data?.productUpdate?.userErrors || [];
-          if (userErrors.length > 0) {
-            failedItems.push({ id: item.id, title: item.title, message: userErrors[0].message });
-          } else if (json?.data?.productUpdate?.product) {
-            updatedProducts.push(json.data.productUpdate.product);
+          if (Array.isArray(json?.errors) && json.errors.length > 0) {
+            failedItems.push({ id: item.id, title: item.title, message: json.errors[0].message });
+          } else {
+            const userErrors = json?.data?.productUpdate?.userErrors || [];
+            if (userErrors.length > 0) {
+              failedItems.push({ id: item.id, title: item.title, message: userErrors[0].message });
+            } else if (json?.data?.productUpdate?.product) {
+              updatedProducts.push(json.data.productUpdate.product);
+            }
           }
         } catch (err) {
           failedItems.push({ id: item.id, title: item.title, message: err?.message || "Quarantine error" });
@@ -1017,6 +1048,22 @@ export const action = async ({ request }) => {
       error: error?.message || "Unexpected server error while processing request.",
     };
   }
+};
+
+export const shouldRevalidate = ({ formMethod, formData, defaultShouldRevalidate }) => {
+  if (formMethod && formMethod.toUpperCase() === "POST") {
+    const intent = formData?.get("intent");
+    if (
+      intent === "deep_scan" ||
+      intent === "clean_product" ||
+      intent === "batch_clean" ||
+      intent === "quarantine_products" ||
+      intent === "save_settings"
+    ) {
+      return false;
+    }
+  }
+  return defaultShouldRevalidate;
 };
 
 export default function CatalogRiskScanAdmin() {
@@ -1326,10 +1373,15 @@ export default function CatalogRiskScanAdmin() {
 
   const handleDeepScan = (append = false) => {
     setBannerMsg(null);
+    if (!append) {
+      setSelectedIds([]);
+      setInspectProductId(null);
+      setEditDraft(null);
+    }
     fetcher.submit(
       {
         intent: "deep_scan",
-        searchQuery,
+        searchQuery: storeQuery,
         after: append && pageInfo.endCursor ? pageInfo.endCursor : "",
         append: append ? "true" : "false",
       },
